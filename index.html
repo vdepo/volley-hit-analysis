@@ -2,7 +2,8 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#09090b" />
   <title>Анализ удара — видео 60 fps, IK-биомеханика, звук и телеметрия</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -51,10 +52,10 @@
     </div>
 
     <div class="top-stage">
-      <div class="panel">
+      <div class="panel video-panel">
         <div class="panel-head">
           <span class="panel-title">видео 60 fps + трекер мяча</span>
-          <span class="legend">клик: пауза/старт · ← → покадрово</span>
+          <span class="legend legend-desktop">клик: пауза/старт · ← → покадрово</span>
         </div>
         <div class="video-wrap" id="videoWrap">
           <video id="clipVideo" playsinline muted preload="auto" src="media/clip_hit.mp4" poster="media/poster_hit.jpg"></video>
@@ -66,7 +67,50 @@
         </div>
       </div>
 
-      <div class="panel">
+      <div class="controls-panel">
+        <div class="audio-strip-wrap" id="audioStripWrap" title="Кликни на волну для перемотки">
+          <canvas id="audioCanvas"></canvas>
+        </div>
+
+        <div class="timeline-row">
+          <div class="scrubber-wrap">
+            <input id="timeSlider" type="range" min="13.80" max="16.20" step="0.002" value="14.66" aria-label="Шкала времени" />
+          </div>
+
+          <div class="controls-bar">
+            <div class="btn-group main-controls">
+              <button id="playBtn" class="primary" type="button">Старт</button>
+              <button id="replayBtn" type="button">Повтор</button>
+              <button id="soundBtn" class="sound-on" type="button">Звук: вкл</button>
+              <div class="vol-wrap">
+                <input id="volSlider" class="vol-slider" type="range" min="0" max="1" step="0.05" value="0.9" aria-label="Громкость" />
+              </div>
+            </div>
+
+            <div class="btn-group speed-group" role="group" aria-label="Скорость воспроизведения">
+              <button class="speed-btn" data-speed="0.1" type="button">0.1×</button>
+              <button class="speed-btn active" data-speed="0.15" type="button">0.15×</button>
+              <button class="speed-btn" data-speed="0.25" type="button">0.25×</button>
+              <button class="speed-btn" data-speed="0.5" type="button">0.5×</button>
+              <button class="speed-btn" data-speed="1" type="button">1×</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="markers-row">
+          <div class="phase-chips">
+            <button class="chip" data-t="14.08" type="button">14.08с разбег</button>
+            <button class="chip" data-t="14.48" type="button">14.48с подсед</button>
+            <button class="chip" data-t="14.833" type="button">14.83с удар</button>
+            <button class="chip" data-t="14.95" type="button">14.95с край кадра</button>
+            <button class="chip" data-t="15.191" type="button">15.19с отскок</button>
+            <button class="chip" data-t="15.26" type="button">15.26с падение</button>
+          </div>
+          <div class="time-readout">время: <strong id="timeText">00:14.660</strong></div>
+        </div>
+      </div>
+
+      <div class="panel court-panel">
         <div class="panel-head">
           <span class="panel-title">вид сверху · площадка 18 × 9 м</span>
           <div class="legend">
@@ -150,47 +194,6 @@
             <span class="insight-desc">из-за завала в воздухе приземление идёт на пятки с откатом назад; правая нога близко к средней линии.</span>
           </button>
         </div>
-      </div>
-    </div>
-
-    <div class="controls-panel">
-      <div class="audio-strip-wrap" id="audioStripWrap" title="Кликни на волну для перемотки">
-        <canvas id="audioCanvas"></canvas>
-      </div>
-
-      <div class="timeline-row">
-        <div class="btn-group">
-          <button id="playBtn" class="primary" type="button">Старт</button>
-          <button id="replayBtn" type="button">Повтор</button>
-          <button id="soundBtn" class="sound-on" type="button">Звук: вкл</button>
-          <div class="vol-wrap">
-            <input id="volSlider" class="vol-slider" type="range" min="0" max="1" step="0.05" value="0.9" aria-label="Громкость" />
-          </div>
-        </div>
-
-        <div class="scrubber-wrap">
-          <input id="timeSlider" type="range" min="13.80" max="16.20" step="0.002" value="14.66" aria-label="Шкала времени" />
-        </div>
-
-        <div class="btn-group">
-          <button class="speed-btn" data-speed="0.1" type="button">0.1×</button>
-          <button class="speed-btn active" data-speed="0.15" type="button">0.15×</button>
-          <button class="speed-btn" data-speed="0.25" type="button">0.25×</button>
-          <button class="speed-btn" data-speed="0.5" type="button">0.5×</button>
-          <button class="speed-btn" data-speed="1" type="button">1×</button>
-        </div>
-      </div>
-
-      <div class="markers-row">
-        <div class="phase-chips">
-          <button class="chip" data-t="14.08" type="button">14.08с разбег</button>
-          <button class="chip" data-t="14.48" type="button">14.48с подсед</button>
-          <button class="chip" data-t="14.833" type="button">14.83с удар</button>
-          <button class="chip" data-t="14.95" type="button">14.95с край кадра</button>
-          <button class="chip" data-t="15.191" type="button">15.19с отскок</button>
-          <button class="chip" data-t="15.26" type="button">15.26с падение</button>
-        </div>
-        <div class="time-readout">время: <strong id="timeText">00:14.660</strong></div>
       </div>
     </div>
   </div>
