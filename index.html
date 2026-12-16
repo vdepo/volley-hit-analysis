@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Анализ удара — видео 60 fps, IK-биомеханика, звук и телеметрия</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <div class="header">
+      <div class="title-group">
+        <div class="title">анализ удара · видео 60 fps, IK-биомеханика и замедленный звук</div>
+        <div class="subtitle">контакт 00:14.83 → край кадра 00:14.95 → отскок от покрытия ~00:15.19 (аудио Δt = 0.358 с)</div>
+      </div>
+      <div class="header-actions">
+        <button id="hudToggleBtn" class="toggle-on" type="button">Трекер: вкл</button>
+        <button id="csvBtn" type="button">Скачать CSV</button>
+        <div class="verdict-pill">
+          <span class="verdict-dot"></span>
+          <span>IN — В ПЛОЩАДКЕ (~80–85%)</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="metrics-strip">
+      <div class="metric-card">
+        <span class="metric-label">фаза</span>
+        <span class="metric-val accent" id="mPhase">прыжок к мячу</span>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">высота мяча z</span>
+        <span class="metric-val" id="mHeight">2.72 м</span>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">дистанция от сетки</span>
+        <span class="metric-val" id="mDist">-0.90 м</span>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">скорость мяча</span>
+        <span class="metric-val amber" id="mSpeed">79 км/ч</span>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">наклон корпуса</span>
+        <span class="metric-val" id="mLean">-19°</span>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">точка падения</span>
+        <span class="metric-val green" id="mZone">+4.9 м · IN</span>
+      </div>
+    </div>
+
+    <div class="top-stage">
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">видео 60 fps + трекер мяча</span>
+          <span class="legend">клик: пауза/старт · ← → покадрово</span>
+        </div>
+        <div class="video-wrap" id="videoWrap">
+          <video id="clipVideo" playsinline muted preload="auto" src="media/clip_hit.mp4" poster="media/poster_hit.jpg"></video>
+          <canvas class="video-overlay" id="videoOverlay"></canvas>
+          <div class="video-hud">
+            <span class="hud-badge" id="hudSpeed">0.15× · 00:14.660</span>
+            <span class="hud-badge sound-hint" id="hudSound">нажми «старт» для звука</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">вид сверху · площадка 18 × 9 м</span>
+          <div class="legend">
+            <span class="legend-item"><span class="swatch zone"></span>зона падения (±0.6 м)</span>
+          </div>
+        </div>
+        <div class="canvas-wrap fill">
+          <canvas id="topCanvas"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <div class="mid-stage">
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">вид сбоку · IK-биомеханика и профиль полёта</span>
+          <div class="legend">
+            <span class="legend-item"><span class="swatch solid"></span>в кадре</span>
+            <span class="legend-item"><span class="swatch dashed"></span>расчёт</span>
+            <span class="legend-item"><span class="swatch zone"></span>in</span>
+          </div>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="sideCanvas"></canvas>
+        </div>
+        <div class="panel-head" style="margin-top: 2px;">
+          <span class="panel-title">телеметрия · высота и скорость мяча</span>
+          <div class="legend">
+            <span class="legend-item"><span class="swatch solid"></span>высота (м)</span>
+            <span class="legend-item"><span class="swatch amber"></span>скорость (км/ч)</span>
+          </div>
+        </div>
+        <div class="canvas-wrap compact">
+          <canvas id="chartCanvas"></canvas>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">разбор фаз по таймкодам</span>
+          <span class="legend">клик — переход к моменту</span>
+        </div>
+        <div class="insights-list">
+          <button class="insight-card" type="button" data-start="13.80" data-end="14.47" data-jump="14.32">
+            <span class="insight-top">
+              <span class="insight-title">1. короткий разбег без стопорящего шага</span>
+              <span class="insight-time">14.00–14.48с</span>
+            </span>
+            <span class="insight-desc">два коротких шага почти на месте, заход прямо под мяч вместо выхода на 0.6–0.8 м за него.</span>
+          </button>
+
+          <button class="insight-card" type="button" data-start="14.48" data-end="14.81" data-jump="14.66">
+            <span class="insight-top">
+              <span class="insight-title">2. слабый мах руками и завал корпуса назад</span>
+              <span class="insight-time">14.48–14.81с</span>
+            </span>
+            <span class="insight-desc">руки идут вверх сразу спереди без отведения назад; в воздухе ось корпуса уходит на −19°.</span>
+          </button>
+
+          <button class="insight-card" type="button" data-start="14.82" data-end="14.95" data-jump="14.833">
+            <span class="insight-top">
+              <span class="insight-title">3. контакт 2.72 м · вылет 79 км/ч под −17°</span>
+              <span class="insight-time">14.83–14.95с</span>
+            </span>
+            <span class="insight-desc">резкий хлёст кистью на ~35 см выше сетки; по росту диаметра (46→83 px) мяч уходит по диагонали влево.</span>
+          </button>
+
+          <button class="insight-card" type="button" data-start="14.96" data-end="15.28" data-jump="15.191">
+            <span class="insight-top">
+              <span class="insight-title">4. отскок в поле (Δt = 0.358 с на аудио)</span>
+              <span class="insight-time">15.19 / 15.25с</span>
+            </span>
+            <span class="insight-desc">расчётное падение +4.9 м за сеткой совпадает с коротким низкочастотным импульсом от резины.</span>
+          </button>
+
+          <button class="insight-card" type="button" data-start="15.10" data-end="16.20" data-jump="15.26">
+            <span class="insight-top">
+              <span class="insight-title">5. потеря баланса и падение на ягодицы</span>
+              <span class="insight-time">15.12–15.50с</span>
+            </span>
+            <span class="insight-desc">из-за завала в воздухе приземление идёт на пятки с откатом назад; правая нога близко к средней линии.</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="controls-panel">
+      <div class="audio-strip-wrap" id="audioStripWrap" title="Кликни на волну для перемотки">
+        <canvas id="audioCanvas"></canvas>
+      </div>
+
+      <div class="timeline-row">
+        <div class="btn-group">
+          <button id="playBtn" class="primary" type="button">Старт</button>
+          <button id="replayBtn" type="button">Повтор</button>
+          <button id="soundBtn" class="sound-on" type="button">Звук: вкл</button>
+          <div class="vol-wrap">
+            <input id="volSlider" class="vol-slider" type="range" min="0" max="1" step="0.05" value="0.9" aria-label="Громкость" />
+          </div>
+        </div>
+
+        <div class="scrubber-wrap">
+          <input id="timeSlider" type="range" min="13.80" max="16.20" step="0.002" value="14.66" aria-label="Шкала времени" />
+        </div>
+
+        <div class="btn-group">
+          <button class="speed-btn" data-speed="0.1" type="button">0.1×</button>
+          <button class="speed-btn active" data-speed="0.15" type="button">0.15×</button>
+          <button class="speed-btn" data-speed="0.25" type="button">0.25×</button>
+          <button class="speed-btn" data-speed="0.5" type="button">0.5×</button>
+          <button class="speed-btn" data-speed="1" type="button">1×</button>
+        </div>
+      </div>
+
+      <div class="markers-row">
+        <div class="phase-chips">
+          <button class="chip" data-t="14.08" type="button">14.08с разбег</button>
+          <button class="chip" data-t="14.48" type="button">14.48с подсед</button>
+          <button class="chip" data-t="14.833" type="button">14.83с удар</button>
+          <button class="chip" data-t="14.95" type="button">14.95с край кадра</button>
+          <button class="chip" data-t="15.191" type="button">15.19с отскок</button>
+          <button class="chip" data-t="15.26" type="button">15.26с падение</button>
+        </div>
+        <div class="time-readout">время: <strong id="timeText">00:14.660</strong></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="data/media_bundle.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
