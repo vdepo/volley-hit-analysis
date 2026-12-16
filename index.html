@@ -3,62 +3,64 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#09090b" />
-  <title>Анализ удара — видео 60 fps, IK-биомеханика, звук и телеметрия</title>
+  <meta name="theme-color" content="#070a10" />
+  <meta property="og:title" content="Анализ удара — 60 fps + IK-биомеханика" />
+  <meta property="og:description" content="Интерактивный разбор полёта мяча (IN ~80–85%), замедление видео и звука до 0.1×, вид сбоку и сверху." />
+  <title>Анализ удара — видео 60 fps, IK-биомеханика и замедленный звук</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <div class="app">
-    <div class="header">
+    <header class="header">
       <div class="title-group">
-        <div class="title">анализ удара · видео 60 fps, IK-биомеханика и замедленный звук</div>
-        <div class="subtitle">контакт 00:14.83 → край кадра 00:14.95 → отскок от покрытия ~00:15.19 (аудио Δt = 0.358 с)</div>
+        <div class="title">анализ удара · 60 fps + IK-биомеханика</div>
+        <div class="subtitle">контакт 00:14.83 → край кадра 00:14.95 → отскок ~00:15.19 (аудио Δt = 0.358 с)</div>
       </div>
       <div class="header-actions">
         <button id="hudToggleBtn" class="toggle-on" type="button">Трекер: вкл</button>
-        <button id="csvBtn" type="button">Скачать CSV</button>
+        <button id="csvBtn" type="button">CSV</button>
         <div class="verdict-pill">
           <span class="verdict-dot"></span>
-          <span>IN — В ПЛОЩАДКЕ (~80–85%)</span>
+          <span>IN · 80–85%</span>
         </div>
       </div>
-    </div>
+    </header>
 
-    <div class="metrics-strip">
+    <section class="metrics-strip">
       <div class="metric-card">
         <span class="metric-label">фаза</span>
         <span class="metric-val accent" id="mPhase">прыжок к мячу</span>
       </div>
       <div class="metric-card">
-        <span class="metric-label">высота мяча z</span>
+        <span class="metric-label">высота z</span>
         <span class="metric-val" id="mHeight">2.72 м</span>
       </div>
       <div class="metric-card">
-        <span class="metric-label">дистанция от сетки</span>
+        <span class="metric-label">от сетки</span>
         <span class="metric-val" id="mDist">-0.90 м</span>
       </div>
       <div class="metric-card">
-        <span class="metric-label">скорость мяча</span>
+        <span class="metric-label">скорость</span>
         <span class="metric-val amber" id="mSpeed">79 км/ч</span>
       </div>
       <div class="metric-card">
-        <span class="metric-label">наклон корпуса</span>
+        <span class="metric-label">корпус</span>
         <span class="metric-val" id="mLean">-19°</span>
       </div>
       <div class="metric-card">
-        <span class="metric-label">точка падения</span>
+        <span class="metric-label">падение</span>
         <span class="metric-val green" id="mZone">+4.9 м · IN</span>
       </div>
-    </div>
+    </section>
 
-    <div class="top-stage">
+    <section class="top-stage">
       <div class="panel video-panel">
         <div class="panel-head">
           <span class="panel-title">видео 60 fps + трекер мяча</span>
-          <span class="legend legend-desktop">клик: пауза/старт · ← → покадрово</span>
+          <span class="legend desktop-only">клик: пауза/старт · ← → покадрово</span>
         </div>
         <div class="video-wrap" id="videoWrap">
-          <video id="clipVideo" playsinline muted preload="auto" src="media/clip_hit.mp4" poster="media/poster_hit.jpg"></video>
+          <video id="clipVideo" playsinline webkit-playsinline muted preload="auto" src="media/clip_hit.mp4" poster="media/poster_hit.jpg"></video>
           <canvas class="video-overlay" id="videoOverlay"></canvas>
           <div class="video-hud">
             <span class="hud-badge" id="hudSpeed">0.15× · 00:14.660</span>
@@ -67,50 +69,7 @@
         </div>
       </div>
 
-      <div class="controls-panel">
-        <div class="audio-strip-wrap" id="audioStripWrap" title="Кликни на волну для перемотки">
-          <canvas id="audioCanvas"></canvas>
-        </div>
-
-        <div class="timeline-row">
-          <div class="scrubber-wrap">
-            <input id="timeSlider" type="range" min="13.80" max="16.20" step="0.002" value="14.66" aria-label="Шкала времени" />
-          </div>
-
-          <div class="controls-bar">
-            <div class="btn-group main-controls">
-              <button id="playBtn" class="primary" type="button">Старт</button>
-              <button id="replayBtn" type="button">Повтор</button>
-              <button id="soundBtn" class="sound-on" type="button">Звук: вкл</button>
-              <div class="vol-wrap">
-                <input id="volSlider" class="vol-slider" type="range" min="0" max="1" step="0.05" value="0.9" aria-label="Громкость" />
-              </div>
-            </div>
-
-            <div class="btn-group speed-group" role="group" aria-label="Скорость воспроизведения">
-              <button class="speed-btn" data-speed="0.1" type="button">0.1×</button>
-              <button class="speed-btn active" data-speed="0.15" type="button">0.15×</button>
-              <button class="speed-btn" data-speed="0.25" type="button">0.25×</button>
-              <button class="speed-btn" data-speed="0.5" type="button">0.5×</button>
-              <button class="speed-btn" data-speed="1" type="button">1×</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="markers-row">
-          <div class="phase-chips">
-            <button class="chip" data-t="14.08" type="button">14.08с разбег</button>
-            <button class="chip" data-t="14.48" type="button">14.48с подсед</button>
-            <button class="chip" data-t="14.833" type="button">14.83с удар</button>
-            <button class="chip" data-t="14.95" type="button">14.95с край кадра</button>
-            <button class="chip" data-t="15.191" type="button">15.19с отскок</button>
-            <button class="chip" data-t="15.26" type="button">15.26с падение</button>
-          </div>
-          <div class="time-readout">время: <strong id="timeText">00:14.660</strong></div>
-        </div>
-      </div>
-
-      <div class="panel court-panel">
+      <div class="panel top-view-panel mobile-tab-panel" data-tab="top">
         <div class="panel-head">
           <span class="panel-title">вид сверху · площадка 18 × 9 м</span>
           <div class="legend">
@@ -121,10 +80,58 @@
           <canvas id="topCanvas"></canvas>
         </div>
       </div>
-    </div>
+    </section>
 
-    <div class="mid-stage">
-      <div class="panel">
+    <section class="controls-panel">
+      <div class="audio-strip-wrap" id="audioStripWrap" title="Потяни или кликни по волне для перемотки">
+        <canvas id="audioCanvas"></canvas>
+      </div>
+
+      <div class="scrubber-bar">
+        <input id="timeSlider" type="range" min="13.80" max="16.20" step="0.002" value="14.66" aria-label="Шкала времени" />
+        <div class="time-readout"><strong id="timeText">00:14.660</strong> <span>/ 16.20</span></div>
+      </div>
+
+      <div class="player-controls">
+        <div class="btn-group main-transport">
+          <button id="stepBackBtn" type="button" title="Назад на 1 кадр (←)">−1к</button>
+          <button id="playBtn" class="primary" type="button">Старт</button>
+          <button id="stepFwdBtn" type="button" title="Вперёд на 1 кадр (→)">+1к</button>
+          <button id="replayBtn" type="button" title="Повтор (R)">↻</button>
+          <button id="soundBtn" class="sound-on" type="button" title="Звук (M)">Звук</button>
+          <div class="vol-wrap">
+            <input id="volSlider" class="vol-slider" type="range" min="0" max="1" step="0.05" value="0.9" aria-label="Громкость" />
+          </div>
+        </div>
+
+        <div class="btn-group speed-group">
+          <button class="speed-btn" data-speed="0.1" type="button">0.1×</button>
+          <button class="speed-btn active" data-speed="0.15" type="button">0.15×</button>
+          <button class="speed-btn" data-speed="0.25" type="button">0.25×</button>
+          <button class="speed-btn" data-speed="0.5" type="button">0.5×</button>
+          <button class="speed-btn" data-speed="1" type="button">1×</button>
+        </div>
+      </div>
+
+      <div class="phase-chips">
+        <button class="chip" data-t="14.08" type="button">14.08с разбег</button>
+        <button class="chip" data-t="14.48" type="button">14.48с подсед</button>
+        <button class="chip" data-t="14.833" type="button">14.83с удар</button>
+        <button class="chip" data-t="14.95" type="button">14.95с край</button>
+        <button class="chip" data-t="15.191" type="button">15.19с отскок</button>
+        <button class="chip" data-t="15.26" type="button">15.26с падение</button>
+      </div>
+    </section>
+
+    <nav class="mobile-tabs" aria-label="Виды анализа">
+      <button class="mob-tab active" data-tab-target="side" type="button">Сбоку · IK</button>
+      <button class="mob-tab" data-tab-target="top" type="button">Сверху · 9×9</button>
+      <button class="mob-tab" data-tab-target="phases" type="button">Фазы</button>
+      <button class="mob-tab" data-tab-target="charts" type="button">Графики</button>
+    </nav>
+
+    <section class="mid-stage">
+      <div class="panel side-panel mobile-tab-panel is-active" data-tab="side">
         <div class="panel-head">
           <span class="panel-title">вид сбоку · IK-биомеханика и профиль полёта</span>
           <div class="legend">
@@ -136,7 +143,10 @@
         <div class="canvas-wrap">
           <canvas id="sideCanvas"></canvas>
         </div>
-        <div class="panel-head" style="margin-top: 2px;">
+      </div>
+
+      <div class="panel charts-panel mobile-tab-panel" data-tab="charts">
+        <div class="panel-head">
           <span class="panel-title">телеметрия · высота и скорость мяча</span>
           <div class="legend">
             <span class="legend-item"><span class="swatch solid"></span>высота (м)</span>
@@ -148,7 +158,7 @@
         </div>
       </div>
 
-      <div class="panel">
+      <div class="panel phases-panel mobile-tab-panel" data-tab="phases">
         <div class="panel-head">
           <span class="panel-title">разбор фаз по таймкодам</span>
           <span class="legend">клик — переход к моменту</span>
@@ -195,7 +205,7 @@
           </button>
         </div>
       </div>
-    </div>
+    </section>
   </div>
 
   <script src="data/media_bundle.js"></script>

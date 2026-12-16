@@ -19,7 +19,6 @@
   const TOPSPIN_G = 1.4;
   const R_BALL = 0.105;
 
-  // Measured pixel positions of the ball in the original 1280x720 60fps frames
   const TRACKED_FRAMES = [
     { t: 14.833, u: 622 / 1280, v: 108 / 720, r: 23 / 1280 },
     { t: 14.850, u: 565 / 1280, v: 114 / 720, r: 25 / 1280 },
@@ -95,8 +94,6 @@
     return { ...p, phase };
   }
 
-  // World-space IK keyframes (pelvis, torso lean, planted/air feet, exact hand targets)
-  // Using real 2-bone IK eliminates rubbery angles & guarantees planted feet and exact palm-to-ball contact
   const IK_KEYS = [
     { t: 13.80, hx: -1.82, hz: 0.90, td:   5, rfx: -1.78, rfz: 0.04, lfx: -1.92, lfz: 0.04, rhx: -1.66, rhz: 1.02, lhx: -1.68, lhz: 1.08 },
     { t: 14.08, hx: -1.52, hz: 0.87, td:  11, rfx: -1.36, rfz: 0.04, lfx: -1.74, lfz: 0.07, rhx: -1.55, rhz: 0.98, lhx: -1.30, lhz: 1.15 },
@@ -148,7 +145,6 @@
     return IK_KEYS[lastIdx];
   }
 
-  // Exact 2-bone 2D IK solver in meters (x right, z up)
   function solveIK2D(ax, az, bx, bz, L1, L2, bendSign) {
     const dx = bx - ax;
     const dz = bz - az;
@@ -162,7 +158,6 @@
     const theta = base + bendSign * alpha;
     const mx = ax + Math.cos(theta) * L1;
     const mz = az + Math.sin(theta) * L1;
-    // Recompute clamped end effector so limb length stays physically rigid
     const ex = ax + (rawD > 0.0001 ? (dx / rawD) * d : d);
     const ez = az + (rawD > 0.0001 ? (dz / rawD) * d : 0);
     return { mx, mz, ex, ez };
@@ -186,22 +181,26 @@
     ctx.fill();
   }
 
-  // State
+  // Master clock state (bulletproof sync across iOS Safari, Android, Desktop)
   let currentTime = 14.66;
   let isPlaying = false;
   let speed = 0.15;
   let soundEnabled = true;
   let overlayEnabled = true;
   let volume = 0.9;
-  let lastFrameTs = null;
 
-  // Web Audio API slow-motion engine
+  let playAnchorPerfMs = 0;
+  let playAnchorTime = 14.66;
+
+  // Web Audio slow-mo engine
   let audioCtx = null;
   let audioBuffer = null;
   let audioSource = null;
   let gainNode = null;
   let audioDecoding = false;
   let audioUnlocked = false;
+  let audioAnchorCtxTime = 0;
+  let audioAnchorVideoTime = 14.66;
 
   function base64ToArrayBuffer(b64) {
     const bin = atob(b64);
@@ -210,15 +209,23 @@
     return bytes.buffer;
   }
 
-  async function ensureAudioReady() {
+  function unlockAudioSync() {
     const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return false;
+    if (!AC) return;
     if (!audioCtx) {
       audioCtx = new AC();
       gainNode = audioCtx.createGain();
       gainNode.gain.value = soundEnabled ? volume : 0;
       gainNode.connect(audioCtx.destination);
     }
+    if (audioCtx.state === "suspended") {
+      try { audioCtx.resume(); } catch (_) {}
+    }
+  }
+
+  async function ensureAudioDecoded() {
+    unlockAudioSync();
+    if (!audioCtx) return false;
     if (audioCtx.state === "suspended") {
       try { await audioCtx.resume(); } catch (_) {}
     }
@@ -238,6 +245,7 @@
 
   function stopAudioNode() {
     if (audioSource) {
+      try { audioSource.onended = null; } catch (_) {}
       try { audioSource.stop(); } catch (_) {}
       try { audioSource.disconnect(); } catch (_) {}
       audioSource = null;
@@ -256,6 +264,8 @@
     try {
       src.start(0, offset);
       audioSource = src;
+      audioAnchorCtxTime = audioCtx.currentTime;
+      audioAnchorVideoTime = T_MIN + offset;
     } catch (_) {}
   }
 
@@ -272,6 +282,8 @@
   const audioStripWrap = document.getElementById("audioStripWrap");
 
   const playBtn = document.getElementById("playBtn");
+  const stepBackBtn = document.getElementById("stepBackBtn");
+  const stepFwdBtn = document.getElementById("stepFwdBtn");
   const replayBtn = document.getElementById("replayBtn");
   const soundBtn = document.getElementById("soundBtn");
   const hudToggleBtn = document.getElementById("hudToggleBtn");
@@ -282,6 +294,8 @@
   const speedBtns = document.querySelectorAll(".speed-btn");
   const chips = document.querySelectorAll(".chip");
   const insightCards = document.querySelectorAll(".insight-card");
+  const mobTabs = document.querySelectorAll(".mob-tab");
+  const mobPanels = document.querySelectorAll(".mobile-tab-panel");
 
   const mPhase = document.getElementById("mPhase");
   const mHeight = document.getElementById("mHeight");
@@ -305,44 +319,73 @@
     }
   }
 
-  function syncVideoToTime(t, forceSeek) {
+  // Deterministic, zero-stutter video sync:
+  // - speed >= 0.5: native video playback with gentle drift guard
+  // - speed < 0.5 (0.1x, 0.15x, 0.25x): paused + frame-exact seeking on all-keyframe MP4!
+  function syncVideoFrame(t, force) {
     if (!clipVideo || clipVideo.readyState < 1) return;
-    const target = Math.max(0, Math.min(T_MAX - T_MIN - 0.01, t - T_MIN));
-    if (forceSeek || Math.abs(clipVideo.currentTime - target) > 0.07) {
-      try { clipVideo.currentTime = target; } catch (_) {}
+    const dur = isFinite(clipVideo.duration) && clipVideo.duration > 0 ? clipVideo.duration : (T_MAX - T_MIN);
+    const target = Math.max(0, Math.min(dur - 0.008, t - T_MIN));
+
+    if (!isPlaying || speed < 0.5) {
+      if (!clipVideo.paused) clipVideo.pause();
+      if (!clipVideo.seeking && (force || Math.abs(clipVideo.currentTime - target) >= 0.012)) {
+        try { clipVideo.currentTime = target; } catch (_) {}
+      }
+    } else {
+      if (clipVideo.playbackRate !== speed) {
+        try { clipVideo.playbackRate = speed; } catch (_) {}
+      }
+      if (clipVideo.paused) {
+        clipVideo.play().catch(() => {});
+      }
+      if (!clipVideo.seeking && (force || Math.abs(clipVideo.currentTime - target) > 0.10)) {
+        try { clipVideo.currentTime = target; } catch (_) {}
+      }
     }
   }
 
   async function setPlaying(nextPlaying) {
     isPlaying = nextPlaying;
     playBtn.textContent = isPlaying ? "Пауза" : "Старт";
+    playAnchorPerfMs = performance.now();
+    playAnchorTime = currentTime;
+
     if (isPlaying) {
-      await ensureAudioReady();
-      syncVideoToTime(currentTime, true);
-      clipVideo.playbackRate = Math.max(0.1, speed);
-      try { await clipVideo.play(); } catch (_) {}
-      startAudioAt(currentTime);
+      unlockAudioSync();
+      const ready = await ensureAudioDecoded();
+      if (!isPlaying) return; // user paused while decoding
+      playAnchorPerfMs = performance.now();
+      playAnchorTime = currentTime;
+      if (ready && soundEnabled) startAudioAt(currentTime);
+      syncVideoFrame(currentTime, true);
     } else {
-      clipVideo.pause();
       stopAudioNode();
-      syncVideoToTime(currentTime, true);
+      syncVideoFrame(currentTime, true);
     }
     updateSoundHud();
   }
 
   function seekTo(t, keepPlaying) {
     currentTime = Math.max(T_MIN, Math.min(T_MAX, t));
-    syncVideoToTime(currentTime, true);
-    if (keepPlaying && isPlaying) startAudioAt(currentTime);
-    else if (!keepPlaying) setPlaying(false);
+    playAnchorPerfMs = performance.now();
+    playAnchorTime = currentTime;
+    if (keepPlaying && isPlaying) {
+      startAudioAt(currentTime);
+      syncVideoFrame(currentTime, true);
+    } else if (!keepPlaying) {
+      if (isPlaying) setPlaying(false);
+      else syncVideoFrame(currentTime, true);
+    }
     render();
   }
 
   function resizeCanvas(canvas) {
     const rect = canvas.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return null;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(1, Math.round(rect.width * dpr));
-    const h = Math.max(1, Math.round(rect.height * dpr));
+    const w = Math.round(rect.width * dpr);
+    const h = Math.round(rect.height * dpr);
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
@@ -353,13 +396,13 @@
   }
 
   function drawVideoOverlay(t) {
-    const { ctx, w, h } = resizeCanvas(videoOverlay);
+    const r = resizeCanvas(videoOverlay);
+    if (!r) return;
+    const { ctx, w, h } = r;
     ctx.clearRect(0, 0, w, h);
     if (!overlayEnabled) return;
 
-    // Show real tracked ball reticle + trajectory trail on video between 14.833 and 14.96
     if (t >= T_HIT - 0.01 && t <= T_EXIT_FRAME + 0.03) {
-      // Draw tracked path up to t
       ctx.save();
       ctx.strokeStyle = "rgba(56, 189, 248, 0.85)";
       ctx.lineWidth = 2;
@@ -367,32 +410,24 @@
       let started = false;
       for (const f of TRACKED_FRAMES) {
         if (f.t > t + 0.005) break;
-        const px = f.u * w;
-        const py = f.v * h;
+        const px = f.u * w, py = f.v * h;
         if (!started) { ctx.moveTo(px, py); started = true; }
         else ctx.lineTo(px, py);
       }
       ctx.stroke();
 
-      // Interpolate current ball box
       let cur = TRACKED_FRAMES[0];
       for (let i = 0; i < TRACKED_FRAMES.length - 1; i++) {
         const a = TRACKED_FRAMES[i], b = TRACKED_FRAMES[i + 1];
         if (t >= a.t && t <= b.t) {
           const u = (t - a.t) / (b.t - a.t);
-          cur = {
-            u: a.u + (b.u - a.u) * u,
-            v: a.v + (b.v - a.v) * u,
-            r: a.r + (b.r - a.r) * u
-          };
+          cur = { u: a.u + (b.u - a.u) * u, v: a.v + (b.v - a.v) * u, r: a.r + (b.r - a.r) * u };
           break;
         }
         if (t > b.t) cur = b;
       }
 
-      const bx = cur.u * w;
-      const by = cur.v * h;
-      const br = cur.r * w;
+      const bx = cur.u * w, by = cur.v * h, br = cur.r * w;
       ctx.strokeStyle = "#38bdf8";
       ctx.lineWidth = 2;
       ctx.shadowColor = "rgba(56, 189, 248, 0.9)";
@@ -402,10 +437,10 @@
       ctx.stroke();
 
       ctx.shadowBlur = 0;
-      ctx.fillStyle = "rgba(8, 11, 16, 0.78)";
-      const lx = Math.min(w - 110, Math.max(8, bx + br + 8));
-      const ly = Math.max(36, by - 12);
-      ctx.fillRect(lx, ly, 102, 20);
+      ctx.fillStyle = "rgba(8, 11, 16, 0.8)";
+      const lx = Math.min(w - 106, Math.max(8, bx + br + 6));
+      const ly = Math.max(34, by - 12);
+      ctx.fillRect(lx, ly, 98, 20);
       ctx.fillStyle = "#7dd3fc";
       ctx.font = "600 10.5px -apple-system, Inter, sans-serif";
       ctx.fillText("79 км/ч · -17°", lx + 6, ly + 13);
@@ -416,10 +451,9 @@
   function drawHitterIK(ctx, toX, toY, t) {
     const p = sampleIK(t);
     const pxPerM = Math.abs(toY(0) - toY(1));
-    const s = Math.max(0.68, pxPerM / 46);
+    const s = Math.max(0.65, pxPerM / 46);
     const tRad = (p.td * Math.PI) / 180;
 
-    // Ground shadow
     const airH = Math.max(0, Math.min(p.rfz, p.lfz) - 0.04);
     const shadowScale = Math.max(0.42, 1 - airH * 0.7);
     ctx.save();
@@ -428,7 +462,6 @@
     ctx.ellipse(toX(p.hx), toY(0) + 1.5, 0.36 * pxPerM * shadowScale, 3.4 * shadowScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Spine / torso
     const torsoLen = 0.50;
     const shX = p.hx + Math.sin(tRad) * torsoLen;
     const shZ = p.hz + Math.cos(tRad) * torsoLen;
@@ -437,26 +470,14 @@
     const headX = neckX + Math.sin(tRad * 0.7) * 0.13;
     const headZ = neckZ + Math.cos(tRad * 0.7) * 0.13;
 
-    // 2-bone IK for legs (knee ALWAYS bends forward -> bendSign = +1)
     const rLeg = solveIK2D(p.hx, p.hz, p.rfx, p.rfz, 0.45, 0.44, 1);
     const lLeg = solveIK2D(p.hx - 0.02, p.hz, p.lfx, p.lfz, 0.45, 0.44, 1);
+    const rArm = solveIK2D(shX, shZ, p.rhx, p.rhz, 0.31, 0.31, p.rhz > shZ + 0.15 ? 1 : -1);
+    const lArm = solveIK2D(shX - 0.02, shZ, p.lhx, p.lhz, 0.30, 0.29, p.lhz > shZ + 0.15 ? 1 : -1);
 
-    // 2-bone IK for arms (elbow bends naturally back/down)
-    const rArmBend = p.rhz > shZ + 0.15 ? 1 : -1;
-    const lArmBend = p.lhz > shZ + 0.15 ? 1 : -1;
-    const rArm = solveIK2D(shX, shZ, p.rhx, p.rhz, 0.31, 0.31, rArmBend);
-    const lArm = solveIK2D(shX - 0.02, shZ, p.lhx, p.lhz, 0.30, 0.29, lArmBend);
-
-    const farLegCol = "#3b4a61";
-    const farArmCol = "#475569";
-    const shortsCol = "#1e293b";
-    const jerseyCol = "#cbd5e1";
-    const nearLegCol = "#94a3b8";
-    const shoeCol = "#f8fafc";
     const hitGlow = Math.abs(t - T_HIT) < 0.045;
     const hitArmCol = hitGlow ? "#38bdf8" : "#dbeafe";
 
-    // Torso lean indicator arc around jump peak
     if (t >= 14.62 && t <= 15.02 && p.td < -8) {
       ctx.save();
       ctx.strokeStyle = "rgba(245, 158, 11, 0.55)";
@@ -473,35 +494,29 @@
       ctx.restore();
     }
 
-    // 1. Far arm
-    drawTaperedLimb(ctx, toX(shX - 0.02), toY(shZ), toX(lArm.mx), toY(lArm.mz), 3.0 * s, 2.3 * s, farArmCol);
-    drawTaperedLimb(ctx, toX(lArm.mx), toY(lArm.mz), toX(lArm.ex), toY(lArm.ez), 2.2 * s, 1.6 * s, farArmCol);
+    drawTaperedLimb(ctx, toX(shX - 0.02), toY(shZ), toX(lArm.mx), toY(lArm.mz), 3.0 * s, 2.3 * s, "#475569");
+    drawTaperedLimb(ctx, toX(lArm.mx), toY(lArm.mz), toX(lArm.ex), toY(lArm.ez), 2.2 * s, 1.6 * s, "#475569");
 
-    // 2. Far leg + shoe
-    drawTaperedLimb(ctx, toX(p.hx - 0.02), toY(p.hz), toX(lLeg.mx), toY(lLeg.mz), 4.7 * s, 3.2 * s, farLegCol);
-    drawTaperedLimb(ctx, toX(lLeg.mx), toY(lLeg.mz), toX(lLeg.ex), toY(lLeg.ez), 3.0 * s, 2.0 * s, farLegCol);
+    drawTaperedLimb(ctx, toX(p.hx - 0.02), toY(p.hz), toX(lLeg.mx), toY(lLeg.mz), 4.7 * s, 3.2 * s, "#3b4a61");
+    drawTaperedLimb(ctx, toX(lLeg.mx), toY(lLeg.mz), toX(lLeg.ex), toY(lLeg.ez), 3.0 * s, 2.0 * s, "#3b4a61");
     drawTaperedLimb(ctx, toX(lLeg.ex - 0.02), toY(lLeg.ez), toX(lLeg.ex + 0.14), toY(lLeg.ez), 2.0 * s, 1.6 * s, "#94a3b8");
 
-    // 3. Athletic Torso + Pelvis/Shorts
-    drawTaperedLimb(ctx, toX(shX), toY(shZ), toX(p.hx), toY(p.hz), 6.4 * s, 4.8 * s, jerseyCol);
-    ctx.fillStyle = shortsCol;
+    drawTaperedLimb(ctx, toX(shX), toY(shZ), toX(p.hx), toY(p.hz), 6.4 * s, 4.8 * s, "#cbd5e1");
+    ctx.fillStyle = "#1e293b";
     ctx.beginPath();
     ctx.arc(toX(p.hx), toY(p.hz), 5.0 * s, 0, Math.PI * 2);
     ctx.fill();
 
-    // 4. Neck & Head
-    drawTaperedLimb(ctx, toX(shX), toY(shZ), toX(neckX), toY(neckZ), 2.5 * s, 2.2 * s, jerseyCol);
+    drawTaperedLimb(ctx, toX(shX), toY(shZ), toX(neckX), toY(neckZ), 2.5 * s, 2.2 * s, "#cbd5e1");
     ctx.fillStyle = "#f1f5f9";
     ctx.beginPath();
     ctx.ellipse(toX(headX), toY(headZ), 4.7 * s, 5.5 * s, tRad * 0.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // 5. Near leg + crisp white sneaker
-    drawTaperedLimb(ctx, toX(p.hx), toY(p.hz), toX(rLeg.mx), toY(rLeg.mz), 4.9 * s, 3.4 * s, nearLegCol);
-    drawTaperedLimb(ctx, toX(rLeg.mx), toY(rLeg.mz), toX(rLeg.ex), toY(rLeg.ez), 3.2 * s, 2.1 * s, nearLegCol);
-    drawTaperedLimb(ctx, toX(rLeg.ex - 0.02), toY(rLeg.ez), toX(rLeg.ex + 0.15), toY(rLeg.ez), 2.1 * s, 1.7 * s, shoeCol);
+    drawTaperedLimb(ctx, toX(p.hx), toY(p.hz), toX(rLeg.mx), toY(rLeg.mz), 4.9 * s, 3.4 * s, "#94a3b8");
+    drawTaperedLimb(ctx, toX(rLeg.mx), toY(rLeg.mz), toX(rLeg.ex), toY(rLeg.ez), 3.2 * s, 2.1 * s, "#94a3b8");
+    drawTaperedLimb(ctx, toX(rLeg.ex - 0.02), toY(rLeg.ez), toX(rLeg.ex + 0.15), toY(rLeg.ez), 2.1 * s, 1.7 * s, "#f8fafc");
 
-    // 6. Near hitting arm
     if (hitGlow) {
       ctx.shadowColor = "rgba(56, 189, 248, 0.9)";
       ctx.shadowBlur = 12;
@@ -518,13 +533,14 @@
   }
 
   function drawSideView(t, ball) {
-    const { ctx, w, h } = resizeCanvas(sideCanvas);
+    const r = resizeCanvas(sideCanvas);
+    if (!r) return sampleIK(t);
+    const { ctx, w, h } = r;
     ctx.clearRect(0, 0, w, h);
 
-    const padL = 34, padR = 22, padT = 22, padB = 30;
+    const padL = 30, padR = 18, padT = 20, padB = 28;
     const xMin = -3.4, xMax = 9.8;
     const zMin = 0, zMax = 3.85;
-
     const toX = (x) => padL + ((x - xMin) / (xMax - xMin)) * (w - padL - padR);
     const toY = (z) => h - padB - ((z - zMin) / (zMax - zMin)) * (h - padT - padB);
 
@@ -538,7 +554,7 @@
       ctx.moveTo(padL, py);
       ctx.lineTo(w - padR, py);
       ctx.stroke();
-      ctx.fillText(`${z}м`, 8, py + 3);
+      ctx.fillText(`${z}м`, 6, py + 3);
     }
 
     const floorY = toY(0);
@@ -557,7 +573,7 @@
       { x: 0, lbl: "сетка" },
       { x: 3, lbl: "3м" },
       { x: 6, lbl: "6м" },
-      { x: 9, lbl: "9м (аут)" }
+      { x: 9, lbl: "9м" }
     ];
     ctx.textAlign = "center";
     for (const m of marks) {
@@ -569,14 +585,11 @@
       ctx.lineTo(px, floorY + 6);
       ctx.stroke();
       ctx.fillStyle = m.x === 9 ? "#fb7185" : "#64748b";
-      ctx.fillText(m.lbl, px, floorY + 18);
+      ctx.fillText(m.lbl, px, floorY + 17);
     }
     ctx.textAlign = "left";
 
-    // Net
-    const netX = toX(0);
-    const netTopY = toY(H_NET);
-    const netBotY = toY(H_NET - 1.0);
+    const netX = toX(0), netTopY = toY(H_NET), netBotY = toY(H_NET - 1.0);
     ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -588,12 +601,10 @@
     ctx.fillStyle = "#f8fafc";
     ctx.fillRect(netX - 3, netTopY - 2, 6, 4);
 
-    // Landing uncertainty band
     const bx = bouncePoint.x;
     ctx.fillStyle = "rgba(16, 185, 129, 0.28)";
     ctx.fillRect(toX(bx - 0.65), floorY - 3, toX(bx + 0.65) - toX(bx - 0.65), 6);
 
-    // Ghost full trajectory
     ctx.save();
     ctx.lineWidth = 1.8;
     ctx.strokeStyle = "rgba(56, 189, 248, 0.32)";
@@ -618,7 +629,6 @@
     ctx.stroke();
     ctx.restore();
 
-    // Active glowing trajectory
     if (t >= T_HIT) {
       ctx.save();
       ctx.lineWidth = 2.6;
@@ -648,7 +658,6 @@
       ctx.restore();
     }
 
-    // Contact point
     const hitPx = toX(X0), hitPy = toY(Z0);
     ctx.fillStyle = "rgba(245, 158, 11, 0.22)";
     ctx.beginPath();
@@ -659,10 +668,9 @@
     ctx.arc(hitPx, hitPy, 2.8, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = "#fbbf24";
-    ctx.font = "10.5px -apple-system, Inter, sans-serif";
-    ctx.fillText("удар 2.72 м · -17°", hitPx - 12, hitPy - 12);
+    ctx.font = "10px -apple-system, Inter, sans-serif";
+    ctx.fillText("2.72 м · -17°", hitPx - 8, hitPy - 11);
 
-    // Bounce ring
     if (t >= bouncePoint.t) {
       const dtB = Math.min(1, (t - bouncePoint.t) / 0.25);
       const bpx = toX(bouncePoint.x);
@@ -678,12 +686,9 @@
       ctx.fillText(`IN · +${bouncePoint.x.toFixed(1)} м`, bpx - 26, floorY - 14);
     }
 
-    // IK Athlete
     const pose = drawHitterIK(ctx, toX, toY, t);
 
-    // Ball
-    const ballPx = toX(ball.x);
-    const ballPy = toY(ball.z);
+    const ballPx = toX(ball.x), ballPy = toY(ball.z);
     ctx.save();
     ctx.shadowColor = "rgba(56, 189, 248, 0.9)";
     ctx.shadowBlur = 12;
@@ -700,15 +705,15 @@
   }
 
   function drawTopView(t, ball) {
-    const { ctx, w, h } = resizeCanvas(topCanvas);
+    const r = resizeCanvas(topCanvas);
+    if (!r) return;
+    const { ctx, w, h } = r;
     ctx.clearRect(0, 0, w, h);
 
-    const padX = 24, padY = 22;
-    const xMin = -5.5, xMax = 10.2;
-    const yMin = -5.6, yMax = 5.6;
+    const padX = 20, padY = 20;
+    const xMin = -5.5, xMax = 10.2, yMin = -5.6, yMax = 5.6;
     const scale = Math.min((w - padX * 2) / (xMax - xMin), (h - padY * 2) / (yMax - yMin));
-    const cx = w / 2, cy = h / 2;
-    const midX = (xMin + xMax) / 2;
+    const cx = w / 2, cy = h / 2, midX = (xMin + xMax) / 2;
     const toX = (x) => cx + (x - midX) * scale;
     const toY = (y) => cy + y * scale;
 
@@ -742,8 +747,8 @@
     ctx.font = "10px -apple-system, Inter, sans-serif";
     ctx.fillStyle = "#64748b";
     ctx.fillText("своя сторона", toX(-4.6), cTop - 7);
-    ctx.fillText("половина соперника (9 × 9 м)", toX(1.0), cTop - 7);
-    ctx.fillText("боковая", toX(6.4), cTop + 12);
+    ctx.fillText("половина соперника (9×9м)", toX(0.9), cTop - 7);
+    ctx.fillText("боковая", toX(6.2), cTop + 12);
     ctx.fillText("лицевая 9м", toX(9.0) - 52, cBot + 13);
 
     const camX = toX(3.8), camY = toY(3.3);
@@ -841,15 +846,16 @@
   }
 
   function drawTelemetryChart(t) {
-    const { ctx, w, h } = resizeCanvas(chartCanvas);
+    const r = resizeCanvas(chartCanvas);
+    if (!r) return;
+    const { ctx, w, h } = r;
     ctx.clearRect(0, 0, w, h);
 
-    const padL = 32, padR = 32, padT = 16, padB = 22;
+    const padL = 32, padR = 32, padT = 16, padB = 20;
     const toX = (time) => padL + ((time - T_MIN) / (T_MAX - T_MIN)) * (w - padL - padR);
     const toYSpeed = (kmh) => h - padB - (Math.min(90, kmh) / 90) * (h - padT - padB);
     const toYHeight = (zm) => h - padB - (Math.min(3.6, zm) / 3.6) * (h - padT - padB);
 
-    // Subtle horizontal grid
     ctx.strokeStyle = "rgba(30, 41, 59, 0.65)";
     ctx.lineWidth = 1;
     for (let i = 0; i <= 3; i++) {
@@ -860,11 +866,10 @@
       ctx.stroke();
     }
 
-    // Height curve (cyan)
+    const steps = 120;
     ctx.strokeStyle = "#38bdf8";
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    const steps = 120;
     for (let i = 0; i <= steps; i++) {
       const ts = T_MIN + (i / steps) * (T_MAX - T_MIN);
       const b = getBallState(ts);
@@ -873,7 +878,6 @@
     }
     ctx.stroke();
 
-    // Speed curve (amber)
     ctx.strokeStyle = "#f59e0b";
     ctx.lineWidth = 1.8;
     ctx.beginPath();
@@ -885,7 +889,6 @@
     }
     ctx.stroke();
 
-    // Axis labels
     ctx.font = "9.5px -apple-system, Inter, sans-serif";
     ctx.fillStyle = "#38bdf8";
     ctx.fillText("3.6м", 3, padT + 4);
@@ -896,7 +899,6 @@
     ctx.fillText("км/ч", w - 4, h - padB + 3);
     ctx.textAlign = "left";
 
-    // Keyframe vertical lines
     for (const mk of [{ t: T_HIT, col: "rgba(245,158,11,0.45)" }, { t: bouncePoint.t, col: "rgba(16,185,129,0.45)" }]) {
       ctx.strokeStyle = mk.col;
       ctx.setLineDash([3, 3]);
@@ -907,7 +909,6 @@
       ctx.setLineDash([]);
     }
 
-    // Playhead
     const px = toX(t);
     ctx.strokeStyle = "#f8fafc";
     ctx.lineWidth = 1.5;
@@ -918,7 +919,9 @@
   }
 
   function drawAudioStrip(t) {
-    const { ctx, w, h } = resizeCanvas(audioCanvas);
+    const r = resizeCanvas(audioCanvas);
+    if (!r) return;
+    const { ctx, w, h } = r;
     ctx.clearRect(0, 0, w, h);
 
     const wave = DATA.waveform || [];
@@ -951,14 +954,14 @@
 
     const labels = [
       { t: 14.888, col: "#f59e0b", txt: "удар 14.89с" },
-      { t: 15.245, col: "#10b981", txt: "отскок 15.25с (Δt=0.358с)" },
-      { t: 15.642, col: "#94a3b8", txt: "реакция 15.64с" }
+      { t: 15.245, col: "#10b981", txt: "отскок 15.25с" },
+      { t: 15.642, col: "#94a3b8", txt: "реакция" }
     ];
     ctx.font = "10px -apple-system, Inter, sans-serif";
     for (const lb of labels) {
       const px = toX(lb.t);
       ctx.fillStyle = lb.col;
-      const right = px > w - 110;
+      const right = px > w - 85;
       ctx.textAlign = right ? "right" : "left";
       ctx.fillText(lb.txt, px + (right ? -4 : 4), 11);
     }
@@ -1011,19 +1014,27 @@
     updateTelemetry(currentTime, ball, pose);
   }
 
-  function tick(ts) {
-    if (lastFrameTs !== null && isPlaying) {
-      const dt = Math.min(0.05, (ts - lastFrameTs) / 1000);
-      currentTime += dt * speed;
-      if (currentTime > T_MAX) {
-        currentTime = T_MIN;
-        syncVideoToTime(currentTime, true);
-        startAudioAt(currentTime);
+  function tick() {
+    if (isPlaying) {
+      if (audioSource && audioCtx && audioCtx.state === "running") {
+        // Sub-millisecond lock to Web Audio hardware clock
+        currentTime = audioAnchorVideoTime + (audioCtx.currentTime - audioAnchorCtxTime) * speed;
       } else {
-        syncVideoToTime(currentTime, false);
+        currentTime = playAnchorTime + ((performance.now() - playAnchorPerfMs) / 1000) * speed;
+      }
+
+      if (currentTime >= T_MAX) {
+        currentTime = T_MIN;
+        playAnchorPerfMs = performance.now();
+        playAnchorTime = T_MIN;
+        if (soundEnabled && audioBuffer && audioCtx && audioCtx.state === "running") {
+          startAudioAt(T_MIN);
+        }
+        syncVideoFrame(T_MIN, true);
+      } else {
+        syncVideoFrame(currentTime, false);
       }
     }
-    lastFrameTs = ts;
     render();
     requestAnimationFrame(tick);
   }
@@ -1031,20 +1042,28 @@
   // Controls
   playBtn.addEventListener("click", () => setPlaying(!isPlaying));
   videoWrap.addEventListener("click", () => setPlaying(!isPlaying));
+  stepBackBtn.addEventListener("click", () => seekTo(currentTime - 1 / 60, false));
+  stepFwdBtn.addEventListener("click", () => seekTo(currentTime + 1 / 60, false));
+
   replayBtn.addEventListener("click", () => {
     currentTime = 14.30;
+    playAnchorPerfMs = performance.now();
+    playAnchorTime = currentTime;
     setPlaying(true);
   });
 
   soundBtn.addEventListener("click", async () => {
     soundEnabled = !soundEnabled;
-    soundBtn.textContent = soundEnabled ? "Звук: вкл" : "Звук: выкл";
+    soundBtn.textContent = soundEnabled ? "Звук" : "Без зв.";
     soundBtn.classList.toggle("sound-on", soundEnabled);
     if (soundEnabled) {
-      await ensureAudioReady();
-      if (isPlaying) startAudioAt(currentTime);
+      unlockAudioSync();
+      const ok = await ensureAudioDecoded();
+      if (ok && isPlaying) startAudioAt(currentTime);
     } else {
       stopAudioNode();
+      playAnchorPerfMs = performance.now();
+      playAnchorTime = currentTime;
     }
     updateSoundHud();
   });
@@ -1078,18 +1097,35 @@
 
   timeSlider.addEventListener("input", (e) => seekTo(parseFloat(e.target.value), false));
 
-  audioStripWrap.addEventListener("click", (e) => {
+  let scrubbingAudio = false;
+  function scrubAudioFromClientX(clientX) {
     const rect = audioStripWrap.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    seekTo(T_MIN + ratio * (T_MAX - T_MIN), isPlaying);
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    seekTo(T_MIN + ratio * (T_MAX - T_MIN), false);
+  }
+  audioStripWrap.addEventListener("pointerdown", (e) => {
+    scrubbingAudio = true;
+    try { audioStripWrap.setPointerCapture(e.pointerId); } catch (_) {}
+    scrubAudioFromClientX(e.clientX);
   });
+  audioStripWrap.addEventListener("pointermove", (e) => {
+    if (scrubbingAudio) scrubAudioFromClientX(e.clientX);
+  });
+  audioStripWrap.addEventListener("pointerup", () => { scrubbingAudio = false; });
+  audioStripWrap.addEventListener("pointercancel", () => { scrubbingAudio = false; });
 
   speedBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       speed = parseFloat(btn.dataset.speed);
       speedBtns.forEach((b) => b.classList.toggle("active", b === btn));
-      clipVideo.playbackRate = Math.max(0.1, speed);
-      if (isPlaying) startAudioAt(currentTime);
+      playAnchorPerfMs = performance.now();
+      playAnchorTime = currentTime;
+      if (isPlaying) {
+        if (soundEnabled && audioBuffer && audioCtx && audioCtx.state === "running") {
+          startAudioAt(currentTime);
+        }
+        syncVideoFrame(currentTime, true);
+      }
       updateSoundHud();
       render();
     });
@@ -1101,6 +1137,16 @@
 
   insightCards.forEach((card) => {
     card.addEventListener("click", () => seekTo(parseFloat(card.dataset.jump), false));
+  });
+
+  // Mobile tab switcher
+  mobTabs.forEach((tab) => {
+    tab.addEventListener("click", () => {
+      const target = tab.dataset.tabTarget;
+      mobTabs.forEach((t) => t.classList.toggle("active", t === tab));
+      mobPanels.forEach((p) => p.classList.toggle("is-active", p.dataset.tab === target));
+      render();
+    });
   });
 
   window.addEventListener("keydown", (e) => {
@@ -1120,7 +1166,7 @@
     }
   });
 
-  clipVideo.addEventListener("loadedmetadata", () => syncVideoToTime(currentTime, true));
+  clipVideo.addEventListener("loadedmetadata", () => syncVideoFrame(currentTime, true));
   window.addEventListener("resize", render);
 
   window.onload = () => {
@@ -1132,7 +1178,7 @@
         clipVideo.src = "data:video/mp4;base64," + DATA.videoB64;
       }
     }
-    syncVideoToTime(currentTime, true);
+    syncVideoFrame(currentTime, true);
     updateSoundHud();
     render();
     requestAnimationFrame(tick);
